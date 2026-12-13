@@ -56,18 +56,17 @@
   </div>
 
   <script>
-    // Dán URL Cloudflare Worker của bạn vào đây để đồng bộ CSDL D1 thật giữa nhiều máy (để trống nếu chạy thử offline)
-    const API_BASE_URL = "";
+    const API_BASE_URL = "https://nhacobame.maxtnoob.workers.dev";
 
     const state = {
       apiToken: null,
+      cloudSynced: false,
       isLoggedIn: false,
       currentUser: null,
-      role: 'admin', // 'admin' | 'parent' | 'child'
+      role: 'admin',
       rememberMe: true,
-      deviceView: 'auto',
       parentScreen: 'home',
-      childTab: 'overview', // 'overview' | 'members'
+      childTab: 'overview',
       healthTab: 'personal',
       scheduleTab: 'today',
       entertainTab: 'music',
@@ -98,21 +97,13 @@
       tasks: [
         { id: 1, time: '08:00', title: 'Uống thuốc huyết áp', note: '1 viên sau ăn sáng', type: 'med', done: true, doneAt: '08:05', scope: 'today' },
         { id: 2, time: '14:00', title: 'Đi khám bệnh định kỳ', note: 'Nhắc trước 30 phút', type: 'appt', done: false, doneAt: null, scope: 'today' },
-        { id: 3, time: '19:00', title: 'Đi bộ 30 phút', note: 'Công viên gần nhà', type: 'habit', done: false, doneAt: null, scope: 'today' },
-        { id: 4, time: '20:30', title: 'Đọc sách hoặc nghe truyện', note: 'Thư giãn trước khi ngủ', type: 'habit', done: false, doneAt: null, scope: 'today' },
-        { id: 5, time: 'Thứ Tư', title: 'Xét nghiệm đường huyết', note: 'Nhịn ăn sáng', type: 'appt', done: false, doneAt: null, scope: 'week' },
-        { id: 6, time: '15/05', title: 'Sinh nhật Bà Nội', note: 'Cả nhà sum họp', type: 'family', done: false, doneAt: null, scope: 'month' }
+        { id: 3, time: '19:00', title: 'Đi bộ 30 phút', note: 'Công viên gần nhà', type: 'habit', done: false, doneAt: null, scope: 'today' }
       ],
       aiMessages: [
         { sender: 'ai', text: 'Xin chào Ba! Con có thể giúp gì cho Ba hôm nay? Ba có thể bấm nút Micro để nói chuyện hoặc chọn gợi ý bên dưới nhé.' }
       ],
       aiListening: false,
       aiVoiceEnabled: true,
-      albumPhotos: [
-        { id: 1, title: 'Cả nhà ăn tối Chủ nhật', date: '10/12/2026', emoji: '🍲👨‍👩‍👧‍👦', color: 'from-emerald-100 to-teal-50' },
-        { id: 2, title: 'Ba đi dạo công viên sáng', date: '08/12/2026', emoji: '🌳🚶‍♂️☀️', color: 'from-sky-100 to-blue-50' },
-        { id: 3, title: 'Sinh nhật cháu Bông 7 tuổi', date: '01/12/2026', emoji: '🎂🎈🎁', color: 'from-amber-100 to-orange-50' }
-      ],
       music: {
         playing: false,
         trackIndex: 0,
@@ -122,20 +113,6 @@
           { title: 'Không lời thư giãn buổi sáng', artist: 'Sáo trúc & Đàn tranh', duration: '06:15' }
         ]
       },
-      audiobooks: [
-        { title: 'Truyện cổ tích Việt Nam chọn lọc', chapter: 'Tập 3: Sự tích Trầu Cau', duration: '18 phút' },
-        { title: 'Sống vui sống khỏe tuổi vàng', chapter: 'Chương 2: Giấc ngủ sâu tự nhiên', duration: '12 phút' }
-      ],
-      quiz: {
-        index: 0,
-        score: 0,
-        answered: null,
-        questions: [
-          { q: 'Loại rau nào giàu canxi và tốt cho xương khớp của người lớn tuổi?', options: ['Cải bó xôi / Bông cải xanh', 'Ớt hiểm', 'Khoai tây chiên'], correct: 0 },
-          { q: 'Thời điểm nào trong ngày thích hợp nhất để Ba Mẹ đi bộ nhẹ nhàng?', options: ['12 giờ trưa nắng gắt', 'Sáng sớm hoặc chiều mát', 'Sau 11 giờ đêm'], correct: 1 },
-          { q: 'Câu tục ngữ "Ăn quả nhớ kẻ trồng cây" khuyên chúng ta điều gì?', options: ['Biết ơn người đi trước', 'Trồng thật nhiều cây ăn quả', 'Chỉ ăn quả chín'], correct: 0 }
-        ]
-      },
       sosAlerts: [],
       lastGps: { lat: '10.7412° N', lng: '106.6634° E', address: 'Quận 8, TP. Hồ Chí Minh', time: 'Chưa gửi' },
       activeCall: null,
@@ -143,6 +120,77 @@
       healthChartInstance: null,
       childChartInstance: null
     };
+
+    async function apiCall(path, method = 'GET', body = null) {
+      if (!API_BASE_URL) return null;
+      const headers = { 'Content-Type': 'application/json' };
+      if (state.apiToken) headers['Authorization'] = `Bearer ${state.apiToken}`;
+      const res = await fetch(`${API_BASE_URL}${path}`, {
+        method,
+        headers,
+        body: body ? JSON.stringify(body) : null
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      return data;
+    }
+
+    async function syncAllFromCloud() {
+      if (!state.apiToken) return;
+      try {
+        const [memData, taskData, healthData, sosData] = await Promise.all([
+          apiCall('/api/members'),
+          apiCall('/api/tasks'),
+          apiCall('/api/health'),
+          apiCall('/api/sos')
+        ]);
+        if (memData?.members) {
+          state.members = memData.members.map(m => ({
+            id: m.id,
+            username: m.username,
+            password: '••••••',
+            role: m.role,
+            fullName: m.full_name,
+            age: m.age || 0,
+            phone: m.phone || '',
+            relation: m.relation || '',
+            avatar: m.role === 'admin' ? '🛡️' : m.role === 'parent' ? '👴🏻' : '👩🏻'
+          }));
+        }
+        if (taskData?.tasks) {
+          state.tasks = taskData.tasks.map(t => ({
+            id: t.id,
+            time: t.time_label,
+            title: t.title,
+            note: t.note,
+            type: t.task_type,
+            scope: t.scope,
+            done: Boolean(t.done),
+            doneAt: t.done_at
+          }));
+        }
+        if (healthData?.latest) {
+          state.health.bpSys = healthData.latest.bp_sys;
+          state.health.bpDia = healthData.latest.bp_dia;
+          state.health.weight = healthData.latest.weight;
+          state.health.glucose = healthData.latest.glucose;
+          state.health.steps = healthData.latest.steps;
+        }
+        if (sosData?.alerts) {
+          state.sosAlerts = sosData.alerts.map(a => ({
+            id: a.id,
+            source: a.source_label,
+            time: a.created_at,
+            location: a.address,
+            coords: `${a.lat}, ${a.lng}`,
+            resolved: Boolean(a.resolved)
+          }));
+        }
+        state.cloudSynced = true;
+      } catch (err) {
+        console.warn('Cloud sync error:', err);
+      }
+    }
 
     function showToast(msg, type = 'success') {
       const container = document.getElementById('toast-container');
@@ -180,32 +228,54 @@
       } catch (e) {}
     }
 
-    // --- AUTH & ADMIN MEMBER CRUD ---
-    function handleLogin(e) {
+    async function handleLogin(e) {
       if (e) e.preventDefault();
       const u = (document.getElementById('login-username')?.value || '').trim().toLowerCase();
       const p = document.getElementById('login-password')?.value || '';
-      const matched = state.members.find(m => m.username.toLowerCase() === u && m.password === p);
-      if (!matched) {
-        showToast('Sai tên đăng nhập hoặc mật khẩu!', 'sos');
-        return;
+      try {
+        const res = await apiCall('/api/auth/login', 'POST', { username: u, password: p });
+        state.apiToken = res.token;
+        state.currentUser = {
+          id: res.user.id,
+          username: res.user.username,
+          role: res.user.role,
+          fullName: res.user.full_name,
+          age: res.user.age,
+          phone: res.user.phone,
+          relation: res.user.relation
+        };
+        state.role = res.user.role;
+        state.childTab = res.user.role === 'admin' ? 'members' : 'overview';
+        state.isLoggedIn = true;
+        await syncAllFromCloud();
+        showToast(`Đã đăng nhập & kết nối CSDL Cloudflare D1!`);
+        render();
+      } catch (err) {
+        const matched = state.members.find(m => m.username.toLowerCase() === u && m.password === p);
+        if (!matched) {
+          showToast(err.message || 'Sai tên đăng nhập hoặc mật khẩu!', 'sos');
+          return;
+        }
+        state.currentUser = matched;
+        state.role = matched.role;
+        state.childTab = matched.role === 'admin' ? 'members' : 'overview';
+        state.isLoggedIn = true;
+        showToast(`Đăng nhập chế độ ngoại tuyến (${matched.fullName})`, 'info');
+        render();
       }
-      state.currentUser = matched;
-      state.role = matched.role;
-      state.childTab = matched.role === 'admin' ? 'members' : 'overview';
-      state.isLoggedIn = true;
-      showToast(`Chào mừng ${matched.fullName} (${matched.role.toUpperCase()})!`);
-      render();
     }
 
-    function quickLogin(role) {
-      const matched = state.members.find(m => m.role === role) || state.members[0];
-      state.currentUser = matched;
-      state.role = matched.role;
-      state.childTab = matched.role === 'admin' ? 'members' : 'overview';
-      state.isLoggedIn = true;
-      showToast(`Đã vào chế độ ${matched.fullName}`);
-      render();
+    async function quickLogin(role) {
+      const creds = role === 'admin'
+        ? { u: 'hbt_box@icloud.com', p: 'Zzzz1111' }
+        : role === 'parent'
+          ? { u: 'bame', p: '123456' }
+          : { u: 'concai', p: '123456' };
+      const uInput = document.getElementById('login-username');
+      const pInput = document.getElementById('login-password');
+      if (uInput) uInput.value = creds.u;
+      if (pInput) pInput.value = creds.p;
+      await handleLogin();
     }
 
     function switchRole(role) {
@@ -228,174 +298,154 @@
             <button onclick="closeModal()" class="p-2 rounded-full hover:bg-slate-100"><i data-lucide="x" class="w-5 h-5"></i></button>
           </div>
           <form onsubmit="saveMember(event, ${m ? m.id : 'null'})" class="space-y-3">
-            <div>
-              <label class="block text-sm font-semibold mb-1">Họ và tên</label>
-              <input id="mem-name" required value="${m ? m.fullName : ''}" placeholder="Ví dụ: Mẹ Trần Thị Hoa" class="w-full px-4 py-3 rounded-xl border border-slate-200" />
+            <div><label class="block text-sm font-semibold mb-1">Họ và tên</label><input id="mem-name" required value="${m ? m.fullName : ''}" placeholder="Ví dụ: Mẹ Trần Thị Hoa" class="w-full px-4 py-3 rounded-xl border border-slate-200" /></div>
+            <div class="grid grid-cols-2 gap-3">
+              <div><label class="block text-sm font-semibold mb-1">Tuổi</label><input id="mem-age" type="number" min="1" max="120" required value="${m ? m.age : 65}" class="w-full px-4 py-3 rounded-xl border border-slate-200" /></div>
+              <div><label class="block text-sm font-semibold mb-1">Số điện thoại</label><input id="mem-phone" required value="${m ? m.phone : ''}" placeholder="09xxxxxxxx" class="w-full px-4 py-3 rounded-xl border border-slate-200" /></div>
             </div>
             <div class="grid grid-cols-2 gap-3">
-              <div>
-                <label class="block text-sm font-semibold mb-1">Tuổi</label>
-                <input id="mem-age" type="number" min="1" max="120" required value="${m ? m.age : 65}" class="w-full px-4 py-3 rounded-xl border border-slate-200" />
-              </div>
-              <div>
-                <label class="block text-sm font-semibold mb-1">Số điện thoại</label>
-                <input id="mem-phone" required value="${m ? m.phone : ''}" placeholder="09xxxxxxxx" class="w-full px-4 py-3 rounded-xl border border-slate-200" />
-              </div>
-            </div>
-            <div class="grid grid-cols-2 gap-3">
-              <div>
-                <label class="block text-sm font-semibold mb-1">Quan hệ gia đình</label>
-                <input id="mem-rel" required value="${m ? m.relation : ''}" placeholder="Ba / Mẹ / Con / Cháu" class="w-full px-4 py-3 rounded-xl border border-slate-200" />
-              </div>
-              <div>
-                <label class="block text-sm font-semibold mb-1">Quyền hạn</label>
+              <div><label class="block text-sm font-semibold mb-1">Quan hệ gia đình</label><input id="mem-rel" required value="${m ? m.relation : ''}" placeholder="Ba / Mẹ / Con" class="w-full px-4 py-3 rounded-xl border border-slate-200" /></div>
+              <div><label class="block text-sm font-semibold mb-1">Quyền hạn</label>
                 <select id="mem-role" class="w-full px-4 py-3 rounded-xl border border-slate-200">
-                  <option value="parent" ${m?.role === 'parent' ? 'selected' : ''}>Ba Mẹ (Giao diện chữ to)</option>
-                  <option value="child" ${m?.role === 'child' ? 'selected' : ''}>Con cái (Theo dõi)</option>
-                  <option value="admin" ${m?.role === 'admin' ? 'selected' : ''}>Admin (Toàn quyền)</option>
+                  <option value="parent" ${m?.role === 'parent' ? 'selected' : ''}>Ba Mẹ</option>
+                  <option value="child" ${m?.role === 'child' ? 'selected' : ''}>Con cái</option>
+                  <option value="admin" ${m?.role === 'admin' ? 'selected' : ''}>Admin</option>
                 </select>
               </div>
             </div>
             <div class="grid grid-cols-2 gap-3">
-              <div>
-                <label class="block text-sm font-semibold mb-1">Tên đăng nhập / Email</label>
-                <input id="mem-user" required value="${m ? m.username : ''}" placeholder="vd: me_hoa" class="w-full px-4 py-3 rounded-xl border border-slate-200" />
-              </div>
-              <div>
-                <label class="block text-sm font-semibold mb-1">Mật khẩu</label>
-                <input id="mem-pass" required value="${m ? m.password : '123456'}" class="w-full px-4 py-3 rounded-xl border border-slate-200" />
-              </div>
+              <div><label class="block text-sm font-semibold mb-1">Tên đăng nhập</label><input id="mem-user" ${m ? 'readonly' : 'required'} value="${m ? m.username : ''}" placeholder="vd: me_hoa" class="w-full px-4 py-3 rounded-xl border border-slate-200 ${m ? 'bg-slate-50' : ''}" /></div>
+              <div><label class="block text-sm font-semibold mb-1">Mật khẩu ${m ? '(để trống nếu giữ cũ)' : ''}</label><input id="mem-pass" ${m ? '' : 'required'} value="${m ? '' : '123456'}" placeholder="${m ? '••••••' : '123456'}" class="w-full px-4 py-3 rounded-xl border border-slate-200" /></div>
             </div>
-            <button type="submit" class="w-full py-3.5 rounded-2xl btn-primary font-bold text-base">
-              ${m ? 'Lưu thay đổi' : 'Thêm thành viên & Đồng bộ danh bạ'}
-            </button>
+            <button type="submit" class="w-full py-3.5 rounded-2xl btn-primary font-bold text-base">${m ? 'Lưu lên Cloudflare D1' : 'Thêm thành viên lên Cloudflare D1'}</button>
           </form>
         </div>
       `);
     }
 
-    function saveMember(e, memberId) {
+    async function saveMember(e, memberId) {
       e.preventDefault();
-      const fullName = document.getElementById('mem-name').value.trim();
+      const full_name = document.getElementById('mem-name').value.trim();
       const age = parseInt(document.getElementById('mem-age').value, 10) || 0;
       const phone = document.getElementById('mem-phone').value.trim();
       const relation = document.getElementById('mem-rel').value.trim();
       const role = document.getElementById('mem-role').value;
       const username = document.getElementById('mem-user').value.trim().toLowerCase();
       const password = document.getElementById('mem-pass').value;
-      const avatar = role === 'admin' ? '🛡️' : role === 'parent' ? '👴🏻' : '👩🏻';
 
-      if (memberId) {
-        const idx = state.members.findIndex(x => x.id === memberId);
-        if (idx !== -1) {
-          state.members[idx] = { ...state.members[idx], fullName, age, phone, relation, role, username, password, avatar };
-          showToast(`Đã cập nhật thông tin của ${fullName}!`);
+      try {
+        if (state.apiToken) {
+          if (memberId) {
+            const payload = { full_name, age, phone, relation, role };
+            if (password) payload.password = password;
+            await apiCall(`/api/members/${memberId}`, 'PUT', payload);
+          } else {
+            await apiCall('/api/members', 'POST', { username, password: password || '123456', full_name, age, phone, relation, role });
+          }
+          await syncAllFromCloud();
+        } else {
+          if (memberId) {
+            const idx = state.members.findIndex(x => x.id === memberId);
+            if (idx !== -1) state.members[idx] = { ...state.members[idx], fullName: full_name, age, phone, relation, role };
+          } else {
+            state.members.push({ id: Date.now(), username, password, role, fullName: full_name, age, phone, relation, avatar: '👩🏻' });
+          }
         }
-      } else {
-        if (state.members.some(x => x.username.toLowerCase() === username)) {
-          showToast('Tên đăng nhập này đã tồn tại!', 'sos');
-          return;
+        closeModal();
+        showToast(memberId ? `Đã lưu thông tin ${full_name}!` : `Đã thêm ${full_name} vào CSDL!`);
+        render();
+      } catch (err) {
+        showToast(err.message, 'sos');
+      }
+    }
+
+    async function deleteMember(memberId) {
+      try {
+        if (state.apiToken) {
+          await apiCall(`/api/members/${memberId}`, 'DELETE');
+          await syncAllFromCloud();
+        } else {
+          state.members = state.members.filter(x => x.id !== memberId);
         }
-        state.members.push({ id: Date.now(), username, password, role, fullName, age, phone, relation, avatar });
-        showToast(`Đã thêm ${fullName} vào gia đình & danh bạ gọi 1 chạm!`);
+        showToast('Đã xóa thành viên khỏi CSDL!');
+        render();
+      } catch (err) {
+        showToast(err.message, 'sos');
       }
-      closeModal();
-      render();
     }
 
-    function deleteMember(memberId) {
-      const m = state.members.find(x => x.id === memberId);
-      if (!m) return;
-      if (m.username === 'hbt_box@icloud.com') {
-        showToast('Không thể xóa tài khoản Admin gốc!', 'sos');
-        return;
+    async function toggleTask(id) {
+      try {
+        if (state.apiToken) {
+          await apiCall(`/api/tasks/${id}/toggle`, 'PATCH');
+          await syncAllFromCloud();
+        } else {
+          const t = state.tasks.find(x => x.id === id);
+          if (t) t.done = !t.done;
+        }
+        showToast('Đã cập nhật trạng thái lên CSDL!');
+        render();
+      } catch (err) {
+        showToast(err.message, 'sos');
       }
-      state.members = state.members.filter(x => x.id !== memberId);
-      showToast(`Đã xóa thành viên ${m.fullName}`);
-      render();
-    }
-
-    function toggleTask(id) {
-      const t = state.tasks.find(x => x.id === id);
-      if (!t) return;
-      t.done = !t.done;
-      const now = new Date();
-      t.doneAt = t.done ? now.toTimeString().slice(0, 5) : null;
-      showToast(t.done ? `Đã xác nhận hoàn thành: ${t.title}` : `Đã bỏ đánh dấu: ${t.title}`);
-      render();
-    }
-
-    function simulateOfflineNotification(taskTitle) {
-      openModal(`
-        <div class="text-center space-y-4">
-          <div class="w-16 h-16 rounded-full bg-emerald-100 text-[#2E8B6E] mx-auto flex items-center justify-center"><i data-lucide="bell-ring" class="w-8 h-8"></i></div>
-          <h3 class="text-xl font-bold text-[#0F4C5C]">Thông báo nhắc việc (Offline)</h3>
-          <p class="text-base text-slate-600">Đến giờ: <strong>${taskTitle}</strong>.<br/>Chuông sẽ nhắc lại sau mỗi 5 phút nếu Ba chưa bấm xác nhận.</p>
-          <div class="grid grid-cols-2 gap-3 pt-2">
-            <button onclick="closeModal(); showToast('Sẽ nhắc lại sau 5 phút', 'info')" class="py-3 px-4 rounded-2xl bg-slate-100 font-semibold text-slate-700">Nhắc lại sau</button>
-            <button onclick="closeModal(); showToast('Đã xác nhận uống thuốc!')" class="py-3 px-4 rounded-2xl btn-primary font-semibold">Đã xong ✓</button>
-          </div>
-        </div>
-      `);
     }
 
     function openAddTaskModal() {
       openModal(`
         <div class="space-y-4">
-          <div class="flex items-center justify-between">
-            <h3 class="text-xl font-bold text-[#0F4C5C]">Thêm lịch & nhắc việc mới</h3>
-            <button onclick="closeModal()" class="p-2 rounded-full hover:bg-slate-100"><i data-lucide="x" class="w-5 h-5"></i></button>
-          </div>
+          <div class="flex items-center justify-between"><h3 class="text-xl font-bold text-[#0F4C5C]">Thêm lịch nhắc mới</h3><button onclick="closeModal()" class="p-2 rounded-full hover:bg-slate-100"><i data-lucide="x" class="w-5 h-5"></i></button></div>
           <form onsubmit="submitNewTask(event)" class="space-y-3">
-            <div>
-              <label class="block text-sm font-semibold mb-1">Tên công việc / Thuốc</label>
-              <input id="new-task-title" required placeholder="Ví dụ: Uống thuốc tiểu đường" class="w-full px-4 py-3 rounded-xl border border-slate-200" />
-            </div>
+            <div><label class="block text-sm font-semibold mb-1">Tên công việc / Thuốc</label><input id="new-task-title" required placeholder="Ví dụ: Uống thuốc tiểu đường" class="w-full px-4 py-3 rounded-xl border border-slate-200" /></div>
             <div class="grid grid-cols-2 gap-3">
-              <div>
-                <label class="block text-sm font-semibold mb-1">Giờ nhắc</label>
-                <input id="new-task-time" type="time" value="18:00" required class="w-full px-4 py-3 rounded-xl border border-slate-200" />
-              </div>
-              <div>
-                <label class="block text-sm font-semibold mb-1">Phân loại</label>
-                <select id="new-task-type" class="w-full px-4 py-3 rounded-xl border border-slate-200">
-                  <option value="med">Uống thuốc</option>
-                  <option value="appt">Đi khám</option>
-                  <option value="habit">Thói quen</option>
-                </select>
-              </div>
+              <div><label class="block text-sm font-semibold mb-1">Giờ nhắc</label><input id="new-task-time" type="time" value="18:00" required class="w-full px-4 py-3 rounded-xl border border-slate-200" /></div>
+              <div><label class="block text-sm font-semibold mb-1">Phân loại</label><select id="new-task-type" class="w-full px-4 py-3 rounded-xl border border-slate-200"><option value="med">Uống thuốc</option><option value="appt">Đi khám</option><option value="habit">Thói quen</option></select></div>
             </div>
-            <div>
-              <label class="block text-sm font-semibold mb-1">Ghi chú thêm</label>
-              <input id="new-task-note" placeholder="Ví dụ: Uống trước ăn 15 phút" class="w-full px-4 py-3 rounded-xl border border-slate-200" />
-            </div>
-            <button type="submit" class="w-full py-3.5 rounded-2xl btn-primary font-bold text-base">Lưu & Đồng bộ ngay</button>
+            <div><label class="block text-sm font-semibold mb-1">Ghi chú</label><input id="new-task-note" placeholder="Ví dụ: Uống sau ăn" class="w-full px-4 py-3 rounded-xl border border-slate-200" /></div>
+            <button type="submit" class="w-full py-3.5 rounded-2xl btn-primary font-bold text-base">Lưu & Đồng bộ CSDL</button>
           </form>
         </div>
       `);
     }
 
-    function submitNewTask(e) {
+    async function submitNewTask(e) {
       e.preventDefault();
       const title = document.getElementById('new-task-title').value.trim();
-      const time = document.getElementById('new-task-time').value;
-      const type = document.getElementById('new-task-type').value;
+      const time_label = document.getElementById('new-task-time').value;
+      const task_type = document.getElementById('new-task-type').value;
       const note = document.getElementById('new-task-note').value.trim() || 'Nhắc tự động';
-      if (!title) return;
-      state.tasks.unshift({ id: Date.now(), time, title, note, type, done: false, doneAt: null, scope: 'today' });
-      closeModal();
-      showToast('Đã thêm lịch mới & đồng bộ!');
-      render();
+      try {
+        if (state.apiToken) {
+          await apiCall('/api/tasks', 'POST', { title, time_label, task_type, note, scope: 'today' });
+          await syncAllFromCloud();
+        } else {
+          state.tasks.unshift({ id: Date.now(), time: time_label, title, note, type: task_type, done: false, scope: 'today' });
+        }
+        closeModal();
+        showToast('Đã lưu lịch mới lên Cloudflare D1!');
+        render();
+      } catch (err) {
+        showToast(err.message, 'sos');
+      }
     }
 
-    function syncHealthData() {
-      const sysDelta = Math.floor(Math.random() * 5) - 2;
-      state.health.bpSys = 124 + sysDelta;
-      state.health.bpDia = 79 + Math.floor(Math.random() * 3);
-      state.health.steps += 340;
-      state.health.lastSync = `Hôm nay, ${new Date().toTimeString().slice(0, 5)}`;
-      showToast('Đã đồng bộ chỉ số từ Apple Health / Google Health Connect!');
-      render();
+    async function syncHealthData() {
+      const bp_sys = 122 + Math.floor(Math.random() * 6);
+      const bp_dia = 78 + Math.floor(Math.random() * 4);
+      const steps = state.health.steps + 350;
+      try {
+        if (state.apiToken) {
+          await apiCall('/api/health/sync', 'POST', { bp_sys, bp_dia, weight: state.health.weight, glucose: state.health.glucose, steps });
+          await syncAllFromCloud();
+        } else {
+          state.health.bpSys = bp_sys;
+          state.health.bpDia = bp_dia;
+          state.health.steps = steps;
+        }
+        showToast('Đã đồng bộ chỉ số sức khỏe lên CSDL!');
+        render();
+      } catch (err) {
+        showToast(err.message, 'sos');
+      }
     }
 
     function startCallById(memberId, type = 'video') {
@@ -428,31 +478,45 @@
       render();
     }
 
-    function triggerSOS(sourceLabel) {
-      const timeStr = `${new Date().toTimeString().slice(0, 5)} hôm nay`;
-      state.lastGps = { lat: '10.7412° N', lng: '106.6634° E', address: 'Phường Chánh Hưng, Quận 8, TP.HCM', time: timeStr };
-      state.sosAlerts.unshift({ id: Date.now(), source: sourceLabel, time: timeStr, location: state.lastGps.address, coords: `${state.lastGps.lat}, ${state.lastGps.lng}`, resolved: false });
-      showToast(`🚨 ĐÃ GỬI CẢNH BÁO SOS (${sourceLabel}) & TỌA ĐỘ GPS!`, 'sos');
-      render();
+    async function triggerSOS(sourceLabel) {
+      try {
+        if (state.apiToken) {
+          await apiCall('/api/sos', 'POST', { source_label: sourceLabel, lat: '10.7412', lng: '106.6634', address: 'Quận 8, TP. Hồ Chí Minh' });
+          await syncAllFromCloud();
+        } else {
+          state.sosAlerts.unshift({ id: Date.now(), source: sourceLabel, time: 'Vừa xong', location: 'Quận 8, TP.HCM', coords: '10.7412, 106.6634', resolved: false });
+        }
+        showToast(`🚨 ĐÃ GỬI CẢNH BÁO SOS (${sourceLabel}) LÊN CSDL!`, 'sos');
+        render();
+      } catch (err) {
+        showToast(err.message, 'sos');
+      }
     }
 
-    function resolveSosAlert(id) {
-      const alert = state.sosAlerts.find(a => a.id === id);
-      if (alert) alert.resolved = true;
-      showToast('Đã đánh dấu xử lý xong cảnh báo SOS');
-      render();
+    async function resolveSosAlert(id) {
+      try {
+        if (state.apiToken) {
+          await apiCall(`/api/sos/${id}/resolve`, 'PATCH');
+          await syncAllFromCloud();
+        } else {
+          const alert = state.sosAlerts.find(a => a.id === id);
+          if (alert) alert.resolved = true;
+        }
+        showToast('Đã xử lý cảnh báo SOS!');
+        render();
+      } catch (err) {
+        showToast(err.message, 'sos');
+      }
     }
 
     function sendAiPrompt(text) {
       const query = text.trim();
       if (!query) return;
       state.aiMessages.push({ sender: 'user', text: query });
-      let reply = `Con đã ghi nhận lời Ba nói: "${query}". Con luôn ở đây trò chuyện và nhắc lịch cho Ba mỗi ngày ạ.`;
+      let reply = `Con đã ghi nhận lời Ba nói: "${query}". Con luôn ở đây đồng hành cùng Ba mỗi ngày ạ.`;
       const q = query.toLowerCase();
       if (q.includes('chuyện') || q.includes('kể')) reply = 'Ngày xưa ở một làng quê yên bình, có cây đa đầu làng tỏa bóng mát quanh năm. Ba có muốn con kể tiếp Sự tích Cây Vú Sữa không ạ?';
       else if (q.includes('báo') || q.includes('tin')) reply = 'Tin sáng nay: Thời tiết TP.HCM nắng nhẹ 28°C, rất thích hợp để Ba đi bộ buổi chiều ạ.';
-      else if (q.includes('đố') || q.includes('vui')) reply = 'Con đố Ba nhé: "Cái gì càng rửa càng bẩn?" — Gợi ý là thứ dùng hằng ngày trong nhà mình đấy ạ!';
-      else if (q.includes('điện thoại') || q.includes('hướng dẫn')) reply = 'Để gọi cho con cháu chỉ cần 1 chạm: Ba bấm nút "Gia đình" ở góc dưới, rồi bấm nút "Gọi video" màu xanh dương nhé.';
       state.aiMessages.push({ sender: 'ai', text: reply });
       speakVietnamese(reply);
       render();
@@ -460,34 +524,17 @@
 
     function startVoiceInput() {
       const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SpeechRec) {
-        showToast('Trình duyệt chưa hỗ trợ micro — Ba thử bấm các nút gợi ý nhanh nhé!', 'info');
-        return;
-      }
+      if (!SpeechRec) { showToast('Trình duyệt chưa bật micro giọng nói.', 'info'); return; }
       try {
         const rec = new SpeechRec();
         rec.lang = 'vi-VN';
         state.aiListening = true;
         render();
         rec.onresult = (e) => { state.aiListening = false; sendAiPrompt(e.results[0][0].transcript); };
-        rec.onerror = () => { state.aiListening = false; showToast('Không nghe rõ giọng nói.', 'info'); render(); };
+        rec.onerror = () => { state.aiListening = false; render(); };
         rec.onend = () => { if (state.aiListening) { state.aiListening = false; render(); } };
         rec.start();
       } catch (err) { state.aiListening = false; render(); }
-    }
-
-    function answerQuiz(idx) {
-      if (state.quiz.answered !== null) return;
-      state.quiz.answered = idx;
-      if (idx === state.quiz.questions[state.quiz.index].correct) { state.quiz.score++; showToast('Chính xác! 👏'); }
-      else showToast('Chưa đúng rồi, thử câu tiếp theo nhé!', 'info');
-      render();
-    }
-
-    function nextQuiz() {
-      state.quiz.answered = null;
-      state.quiz.index = (state.quiz.index + 1) % state.quiz.questions.length;
-      render();
     }
 
     function toggleMusic() { state.music.playing = !state.music.playing; render(); }
@@ -507,11 +554,11 @@
           data: {
             labels: state.health.history7d.map(d => d.day),
             datasets: [
-              { label: 'Huyết áp tâm thu (mmHg)', data: state.health.history7d.map(d => d.sys), borderColor: '#2E8B6E', backgroundColor: 'rgba(46, 139, 110, 0.12)', tension: 0.35, fill: true },
-              { label: 'Huyết áp tâm trương (mmHg)', data: state.health.history7d.map(d => d.dia), borderColor: '#5B9BD5', tension: 0.35 }
+              { label: 'Huyết áp tâm thu', data: state.health.history7d.map(d => d.sys), borderColor: '#2E8B6E', tension: 0.35 },
+              { label: 'Huyết áp tâm trương', data: state.health.history7d.map(d => d.dia), borderColor: '#5B9BD5', tension: 0.35 }
             ]
           },
-          options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } }, scales: { y: { min: 65, max: 145 } } }
+          options: { responsive: true, maintainAspectRatio: false }
         });
       }
       const childCanvas = document.getElementById('child-health-chart');
@@ -523,7 +570,7 @@
             labels: state.health.history7d.map(d => d.day),
             datasets: [{ label: 'Đường huyết (mmol/L)', data: state.health.history7d.map(d => d.glucose), backgroundColor: '#2E8B6E', borderRadius: 8 }]
           },
-          options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } }, scales: { y: { min: 4, max: 8 } } }
+          options: { responsive: true, maintainAspectRatio: false }
         });
       }
     }
@@ -535,25 +582,15 @@
             <div class="text-center space-y-2">
               <div class="w-16 h-16 rounded-2xl bg-[#E6F3EE] text-[#2E8B6E] mx-auto flex items-center justify-center"><i data-lucide="home" class="w-9 h-9"></i></div>
               <h1 class="text-3xl font-extrabold tracking-tight text-[#0F4C5C]">Nhà Có Ba Mẹ</h1>
-              <p class="text-sm font-medium text-[#2E8B6E]">Công nghệ bên cạnh – Gia đình trong tim</p>
+              <p class="text-sm font-medium text-[#2E8B6E]">Kết nối trực tiếp CSDL Cloudflare D1</p>
             </div>
             <form onsubmit="handleLogin(event)" class="space-y-4">
-              <div>
-                <label class="block text-sm font-semibold mb-1.5">Email / Tên đăng nhập</label>
-                <input id="login-username" value="hbt_box@icloud.com" required class="w-full px-4 py-3.5 rounded-2xl border border-slate-200 bg-white text-base focus:outline-none focus:ring-2 focus:ring-[#2E8B6E]" />
-              </div>
-              <div>
-                <label class="block text-sm font-semibold mb-1.5">Mật khẩu</label>
-                <input id="login-password" type="password" value="Zzzz1111" required class="w-full px-4 py-3.5 rounded-2xl border border-slate-200 bg-white text-base focus:outline-none focus:ring-2 focus:ring-[#2E8B6E]" />
-              </div>
-              <label class="flex items-center gap-2 text-sm text-slate-600 cursor-pointer">
-                <input type="checkbox" ${state.rememberMe ? 'checked' : ''} onchange="state.rememberMe = this.checked" class="w-4 h-4 accent-[#2E8B6E] rounded" />
-                <span>Ghi nhớ đăng nhập</span>
-              </label>
-              <button type="submit" class="w-full py-4 rounded-2xl btn-primary font-bold text-lg shadow-md transition">Đăng nhập ngay</button>
+              <div><label class="block text-sm font-semibold mb-1.5">Email / Tên đăng nhập</label><input id="login-username" value="hbt_box@icloud.com" required class="w-full px-4 py-3.5 rounded-2xl border border-slate-200 bg-white text-base" /></div>
+              <div><label class="block text-sm font-semibold mb-1.5">Mật khẩu</label><input id="login-password" type="password" value="Zzzz1111" required class="w-full px-4 py-3.5 rounded-2xl border border-slate-200 bg-white text-base" /></div>
+              <button type="submit" class="w-full py-4 rounded-2xl btn-primary font-bold text-lg shadow-md">Đăng nhập ngay</button>
             </form>
             <div class="pt-3 border-t border-slate-100 space-y-2.5">
-              <p class="text-xs text-center font-semibold uppercase tracking-wider text-slate-400">Vào nhanh theo vai trò</p>
+              <p class="text-xs text-center font-semibold uppercase tracking-wider text-slate-400">Đăng nhập nhanh</p>
               <div class="grid grid-cols-3 gap-2">
                 <button onclick="quickLogin('admin')" class="py-2.5 px-2 rounded-2xl bg-[#0F4C5C] text-white font-bold text-xs">🛡️ Admin</button>
                 <button onclick="quickLogin('parent')" class="py-2.5 px-2 rounded-2xl bg-[#E6F3EE] text-[#0F4C5C] font-bold text-xs">👴 Ba Mẹ</button>
@@ -574,18 +611,15 @@
               <div class="w-9 h-9 rounded-xl bg-[#2E8B6E] text-white flex items-center justify-center"><i data-lucide="home" class="w-5 h-5"></i></div>
               <div>
                 <div class="font-extrabold text-base leading-tight text-[#0F4C5C]">Nhà Có Ba Mẹ</div>
-                <div class="text-xs text-slate-500">${state.currentUser?.fullName || 'Gia đình'}</div>
+                <div class="text-xs ${state.cloudSynced ? 'text-[#2E8B6E]' : 'text-slate-500'}">${state.cloudSynced ? '● Đã nối Cloudflare D1' : (state.currentUser?.fullName || 'Gia đình')}</div>
               </div>
             </div>
             <div class="flex items-center gap-1.5 bg-slate-100 p-1 rounded-2xl">
-              <button onclick="switchRole('admin')" class="px-3 py-1.5 rounded-xl text-xs sm:text-sm font-bold transition ${state.role === 'admin' ? 'bg-[#0F4C5C] text-white' : 'text-slate-600'}">🛡️ Admin</button>
-              <button onclick="switchRole('parent')" class="px-3 py-1.5 rounded-xl text-xs sm:text-sm font-bold transition ${state.role === 'parent' ? 'bg-[#2E8B6E] text-white' : 'text-slate-600'}">👴 Ba Mẹ</button>
-              <button onclick="switchRole('child')" class="px-3 py-1.5 rounded-xl text-xs sm:text-sm font-bold transition flex items-center gap-1 ${state.role === 'child' ? 'bg-[#5B9BD5] text-white' : 'text-slate-600'}">
-                👨‍👩‍👧 Con cái
-                ${pendingSos > 0 ? `<span class="px-1.5 py-0.5 text-[10px] rounded-full bg-[#D9534F] text-white">${pendingSos}</span>` : ''}
-              </button>
+              <button onclick="switchRole('admin')" class="px-3 py-1.5 rounded-xl text-xs sm:text-sm font-bold ${state.role === 'admin' ? 'bg-[#0F4C5C] text-white' : 'text-slate-600'}">🛡️ Admin</button>
+              <button onclick="switchRole('parent')" class="px-3 py-1.5 rounded-xl text-xs sm:text-sm font-bold ${state.role === 'parent' ? 'bg-[#2E8B6E] text-white' : 'text-slate-600'}">👴 Ba Mẹ</button>
+              <button onclick="switchRole('child')" class="px-3 py-1.5 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1 ${state.role === 'child' ? 'bg-[#5B9BD5] text-white' : 'text-slate-600'}">👨‍👩‍👧 Con cái ${pendingSos > 0 ? `<span class="px-1.5 py-0.5 text-[10px] rounded-full bg-[#D9534F] text-white">${pendingSos}</span>` : ''}</button>
             </div>
-            <button onclick="state.isLoggedIn = false; render()" class="px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-500 hover:bg-slate-100">Đăng xuất</button>
+            <button onclick="state.isLoggedIn = false; state.apiToken = null; render()" class="px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-500 hover:bg-slate-100">Đăng xuất</button>
           </div>
         </header>
       `;
@@ -593,8 +627,7 @@
 
     function renderParentApp() {
       const pendingTasks = state.tasks.filter(t => t.scope === 'today');
-      const doneCount = pendingTasks.filter(t => t.done).length;
-      const contacts = state.members.filter(m => m.role !== 'parent' || m.username !== 'bame');
+      const contacts = state.members.filter(m => m.username !== 'bame');
       let screenHtml = '';
 
       if (state.parentScreen === 'home') {
@@ -602,27 +635,23 @@
           <div class="space-y-4">
             <div class="flex items-center justify-between">
               <div><h2 class="text-2xl sm:text-3xl font-extrabold text-[#0F4C5C]">Chào Ba!</h2><p class="text-base text-[#2E8B6E] font-medium">Chúc Ba một ngày thật vui khỏe</p></div>
-              <div class="px-4 py-2 rounded-2xl bg-white border border-teal-900/10 text-right shadow-xs"><div class="text-lg font-extrabold text-[#0F4C5C]">☀️ 28°C</div><div class="text-xs text-slate-500">Trời nắng nhẹ</div></div>
+              <div class="px-4 py-2 rounded-2xl bg-white border border-teal-900/10 text-right"><div class="text-lg font-extrabold text-[#0F4C5C]">☀️ 28°C</div></div>
             </div>
             <div class="card-soft rounded-3xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div class="flex items-center gap-4">
-                <div class="w-14 h-14 rounded-2xl bg-[#E6F3EE] text-[#2E8B6E] flex items-center justify-center shrink-0"><i data-lucide="heart-pulse" class="w-8 h-8"></i></div>
-                <div>
-                  <div class="text-sm font-bold uppercase tracking-wide text-[#2E8B6E]">Sức khỏe hôm nay</div>
-                  <div class="text-xl font-extrabold text-[#0F4C5C]">Huyết áp: ${state.health.bpSys}/${state.health.bpDia} mmHg</div>
-                  <div class="text-base text-slate-600">Bước chân: <strong>${state.health.steps.toLocaleString('vi-VN')}</strong></div>
-                </div>
+                <div class="w-14 h-14 rounded-2xl bg-[#E6F3EE] text-[#2E8B6E] flex items-center justify-center"><i data-lucide="heart-pulse" class="w-8 h-8"></i></div>
+                <div><div class="text-sm font-bold text-[#2E8B6E]">Sức khỏe hôm nay</div><div class="text-xl font-extrabold text-[#0F4C5C]">Huyết áp: ${state.health.bpSys}/${state.health.bpDia} mmHg</div><div class="text-base text-slate-600">Bước chân: <strong>${state.health.steps.toLocaleString('vi-VN')}</strong></div></div>
               </div>
-              <button onclick="setParentScreen('health')" class="px-4 py-2.5 rounded-2xl bg-[#E6F3EE] text-[#0F4C5C] font-bold text-base">Xem chi tiết &rsaquo;</button>
+              <button onclick="setParentScreen('health')" class="px-4 py-2.5 rounded-2xl bg-[#E6F3EE] text-[#0F4C5C] font-bold">Xem chi tiết &rsaquo;</button>
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <button onclick="setParentScreen('family')" class="btn-primary rounded-3xl p-5 flex items-center justify-center gap-3 shadow-md"><i data-lucide="phone-call" class="w-7 h-7"></i><span class="text-xl font-extrabold">Gọi gia đình</span></button>
               <button onclick="setParentScreen('ai')" class="btn-secondary rounded-3xl p-5 flex items-center justify-center gap-3 shadow-md"><i data-lucide="mic" class="w-7 h-7"></i><span class="text-xl font-extrabold">Trò chuyện AI</span></button>
             </div>
             <div class="card-soft rounded-3xl p-5 space-y-3">
-              <div class="flex items-center justify-between"><h3 class="text-lg font-extrabold text-[#0F4C5C]">Lịch hôm nay (${doneCount}/${pendingTasks.length} xong)</h3><button onclick="setParentScreen('schedule')" class="text-sm font-bold text-[#2E8B6E]">Xem thêm &rsaquo;</button></div>
+              <h3 class="text-lg font-extrabold text-[#0F4C5C]">Lịch hôm nay</h3>
               <div class="space-y-2.5">
-                ${pendingTasks.slice(0, 3).map(t => `
+                ${pendingTasks.map(t => `
                   <div class="flex items-center justify-between p-3.5 rounded-2xl ${t.done ? 'bg-[#E6F3EE]/70' : 'bg-slate-50'}">
                     <div class="flex items-center gap-3"><span class="text-base font-extrabold text-[#0F4C5C] w-14">${t.time}</span><div><div class="text-base font-bold ${t.done ? 'line-through text-slate-400' : 'text-[#0F4C5C]'}">${t.title}</div><div class="text-xs text-slate-500">${t.note}</div></div></div>
                     <button onclick="toggleTask(${t.id})" class="px-3.5 py-2 rounded-xl font-bold text-sm ${t.done ? 'bg-[#2E8B6E] text-white' : 'bg-white border border-slate-200 text-[#0F4C5C]'}">${t.done ? 'Đã xong ✓' : 'Đánh dấu'}</button>
@@ -635,70 +664,26 @@
       } else if (state.parentScreen === 'health') {
         screenHtml = `
           <div class="space-y-4">
-            <div class="flex items-center justify-between">
-              <div class="flex items-center gap-2"><button onclick="setParentScreen('home')" class="p-2 rounded-xl bg-white border border-slate-200"><i data-lucide="arrow-left" class="w-5 h-5"></i></button><h2 class="text-2xl font-extrabold text-[#0F4C5C]">Sức khỏe</h2></div>
-              <button onclick="syncHealthData()" class="px-3.5 py-2 rounded-xl btn-primary text-sm font-bold flex items-center gap-1.5"><i data-lucide="refresh-cw" class="w-4 h-4"></i> Đồng bộ Health</button>
-            </div>
-            <div class="grid grid-cols-2 bg-white p-1.5 rounded-2xl border border-slate-200">
-              <button onclick="state.healthTab='personal'; render()" class="py-2.5 rounded-xl font-bold text-base ${state.healthTab==='personal' ? 'bg-[#2E8B6E] text-white' : 'text-slate-600'}">Cá nhân</button>
-              <button onclick="state.healthTab='chart'; render()" class="py-2.5 rounded-xl font-bold text-base ${state.healthTab==='chart' ? 'bg-[#2E8B6E] text-white' : 'text-slate-600'}">Biểu đồ</button>
-            </div>
-            ${state.healthTab === 'personal' ? `
-              <div class="card-soft rounded-3xl p-5 flex items-center justify-between">
-                <div class="flex items-center gap-4"><div class="w-16 h-16 rounded-2xl bg-[#E6F3EE] text-[#2E8B6E] flex items-center justify-center"><i data-lucide="heart" class="w-9 h-9"></i></div><div><div class="text-sm text-slate-500 font-semibold">Huyết áp</div><div class="text-3xl font-extrabold text-[#0F4C5C]">${state.health.bpSys}/${state.health.bpDia} <span class="text-base font-semibold">mmHg</span></div><span class="inline-block mt-1 px-2.5 py-0.5 rounded-full bg-emerald-100 text-[#2E8B6E] text-xs font-bold">✓ ${state.health.bpStatus}</span></div></div>
-                <div class="text-xs text-slate-400 text-right">Cập nhật:<br/>${state.health.lastSync}</div>
-              </div>
-              <div class="grid grid-cols-2 gap-3.5">
-                <div class="card-soft rounded-3xl p-5"><div class="text-sm text-slate-500 font-semibold">Cân nặng</div><div class="text-2xl font-extrabold text-[#0F4C5C] mt-1">${state.health.weight} kg</div></div>
-                <div class="card-soft rounded-3xl p-5"><div class="text-sm text-slate-500 font-semibold">Đường huyết</div><div class="text-2xl font-extrabold text-[#0F4C5C] mt-1">${state.health.glucose} mmol/L</div></div>
-              </div>
-            ` : `<div class="card-soft rounded-3xl p-5 space-y-3"><h3 class="font-extrabold text-lg text-[#0F4C5C]">Xu hướng Huyết áp 7 ngày</h3><div class="relative h-72"><canvas id="health-chart"></canvas></div></div>`}
+            <div class="flex items-center justify-between"><div class="flex items-center gap-2"><button onclick="setParentScreen('home')" class="p-2 rounded-xl bg-white border border-slate-200"><i data-lucide="arrow-left" class="w-5 h-5"></i></button><h2 class="text-2xl font-extrabold text-[#0F4C5C]">Sức khỏe</h2></div><button onclick="syncHealthData()" class="px-3.5 py-2 rounded-xl btn-primary text-sm font-bold">Đồng bộ Health</button></div>
+            <div class="card-soft rounded-3xl p-5"><div class="text-sm text-slate-500 font-semibold">Huyết áp</div><div class="text-3xl font-extrabold text-[#0F4C5C]">${state.health.bpSys}/${state.health.bpDia} mmHg</div></div>
+            <div class="card-soft rounded-3xl p-5 space-y-3"><h3 class="font-extrabold text-lg text-[#0F4C5C]">Xu hướng 7 ngày</h3><div class="relative h-72"><canvas id="health-chart"></canvas></div></div>
           </div>
         `;
       } else if (state.parentScreen === 'schedule') {
-        const filtered = state.tasks.filter(t => t.scope === state.scheduleTab);
         screenHtml = `
           <div class="space-y-4">
-            <div class="flex items-center justify-between">
-              <div class="flex items-center gap-2"><button onclick="setParentScreen('home')" class="p-2 rounded-xl bg-white border border-slate-200"><i data-lucide="arrow-left" class="w-5 h-5"></i></button><h2 class="text-2xl font-extrabold text-[#0F4C5C]">Lịch & Nhắc việc</h2></div>
-              <button onclick="openAddTaskModal()" class="px-4 py-2.5 rounded-2xl btn-primary font-bold text-sm flex items-center gap-1.5"><i data-lucide="plus" class="w-4 h-4"></i> Thêm việc</button>
-            </div>
-            <div class="grid grid-cols-3 bg-white p-1.5 rounded-2xl border border-slate-200">
-              <button onclick="state.scheduleTab='today'; render()" class="py-2 rounded-xl font-bold ${state.scheduleTab==='today' ? 'bg-[#2E8B6E] text-white' : 'text-slate-600'}">Hôm nay</button>
-              <button onclick="state.scheduleTab='week'; render()" class="py-2 rounded-xl font-bold ${state.scheduleTab==='week' ? 'bg-[#2E8B6E] text-white' : 'text-slate-600'}">Tuần</button>
-              <button onclick="state.scheduleTab='month'; render()" class="py-2 rounded-xl font-bold ${state.scheduleTab==='month' ? 'bg-[#2E8B6E] text-white' : 'text-slate-600'}">Tháng</button>
-            </div>
+            <div class="flex items-center justify-between"><div class="flex items-center gap-2"><button onclick="setParentScreen('home')" class="p-2 rounded-xl bg-white border border-slate-200"><i data-lucide="arrow-left" class="w-5 h-5"></i></button><h2 class="text-2xl font-extrabold text-[#0F4C5C]">Lịch nhắc</h2></div><button onclick="openAddTaskModal()" class="px-4 py-2.5 rounded-2xl btn-primary font-bold text-sm">+ Thêm việc</button></div>
             <div class="space-y-3">
-              ${filtered.map(t => `
-                <div class="card-soft rounded-3xl p-4 flex items-center justify-between gap-3">
-                  <div class="flex items-center gap-3.5"><div class="px-3 py-2 rounded-2xl bg-[#EBF3FB] text-[#0F4C5C] font-extrabold text-sm min-w-[70px] text-center">${t.time}</div><div><div class="text-lg font-bold ${t.done ? 'line-through text-slate-400' : 'text-[#0F4C5C]'}">${t.title}</div><div class="text-sm text-slate-500">${t.note}</div></div></div>
-                  <button onclick="toggleTask(${t.id})" class="px-4 py-2.5 rounded-2xl font-bold text-sm shrink-0 ${t.done ? 'bg-[#2E8B6E] text-white' : 'bg-[#E6F3EE] text-[#0F4C5C]'}">${t.done ? 'Đã xong ✓' : 'Hoàn thành'}</button>
-                </div>
-              `).join('')}
+              ${state.tasks.map(t => `<div class="card-soft rounded-3xl p-4 flex items-center justify-between gap-3"><div class="flex items-center gap-3.5"><div class="px-3 py-2 rounded-2xl bg-[#EBF3FB] font-extrabold text-sm">${t.time}</div><div><div class="text-lg font-bold ${t.done ? 'line-through text-slate-400' : ''}">${t.title}</div><div class="text-sm text-slate-500">${t.note}</div></div></div><button onclick="toggleTask(${t.id})" class="px-4 py-2.5 rounded-2xl font-bold text-sm ${t.done ? 'bg-[#2E8B6E] text-white' : 'bg-[#E6F3EE]'}">${t.done ? 'Đã xong ✓' : 'Hoàn thành'}</button></div>`).join('')}
             </div>
           </div>
         `;
       } else if (state.parentScreen === 'ai') {
         screenHtml = `
           <div class="space-y-4">
-            <div class="flex items-center justify-between">
-              <div class="flex items-center gap-2"><button onclick="setParentScreen('home')" class="p-2 rounded-xl bg-white border border-slate-200"><i data-lucide="arrow-left" class="w-5 h-5"></i></button><h2 class="text-2xl font-extrabold text-[#0F4C5C]">Người bạn AI</h2></div>
-              <button onclick="state.aiVoiceEnabled = !state.aiVoiceEnabled; render()" class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold">${state.aiVoiceEnabled ? '🔊 Đang bật giọng đọc' : '🔇 Đã tắt'}</button>
-            </div>
-            <div class="card-soft rounded-3xl p-4 space-y-3 max-h-[320px] overflow-y-auto">
-              ${state.aiMessages.map(m => `<div class="flex ${m.sender === 'user' ? 'justify-end' : 'justify-start'}"><div class="max-w-[85%] px-4 py-3 rounded-2xl text-base ${m.sender === 'user' ? 'bg-[#2E8B6E] text-white' : 'bg-[#EEF6FB] text-[#0F4C5C]'}">${m.text}</div></div>`).join('')}
-            </div>
-            <div class="grid grid-cols-2 gap-2.5">
-              <button onclick="sendAiPrompt('Kể chuyện xưa')" class="p-3 rounded-2xl bg-white border border-slate-200 text-left font-bold text-sm">📖 Kể chuyện xưa</button>
-              <button onclick="sendAiPrompt('Đọc báo hôm nay')" class="p-3 rounded-2xl bg-white border border-slate-200 text-left font-bold text-sm">📰 Đọc báo</button>
-            </div>
-            <div class="flex items-center gap-2.5">
-              <button onclick="startVoiceInput()" class="w-16 h-16 rounded-full ${state.aiListening ? 'bg-[#D9534F] animate-pulse' : 'btn-primary'} flex items-center justify-center shadow-lg shrink-0"><i data-lucide="mic" class="w-7 h-7"></i></button>
-              <form onsubmit="event.preventDefault(); const inp = document.getElementById('ai-input'); sendAiPrompt(inp.value); inp.value='';" class="flex-1 flex gap-2">
-                <input id="ai-input" placeholder="Nói hoặc gõ câu hỏi..." class="flex-1 px-4 py-3.5 rounded-2xl bg-white border border-slate-200 text-base" />
-                <button type="submit" class="px-5 py-3.5 rounded-2xl btn-secondary font-bold">Gửi</button>
-              </form>
-            </div>
+            <div class="flex items-center gap-2"><button onclick="setParentScreen('home')" class="p-2 rounded-xl bg-white border border-slate-200"><i data-lucide="arrow-left" class="w-5 h-5"></i></button><h2 class="text-2xl font-extrabold text-[#0F4C5C]">Người bạn AI</h2></div>
+            <div class="card-soft rounded-3xl p-4 space-y-3 max-h-[320px] overflow-y-auto">${state.aiMessages.map(m => `<div class="flex ${m.sender === 'user' ? 'justify-end' : 'justify-start'}"><div class="max-w-[85%] px-4 py-3 rounded-2xl text-base ${m.sender === 'user' ? 'bg-[#2E8B6E] text-white' : 'bg-[#EEF6FB] text-[#0F4C5C]'}">${m.text}</div></div>`).join('')}</div>
+            <div class="flex items-center gap-2.5"><button onclick="startVoiceInput()" class="w-16 h-16 rounded-full ${state.aiListening ? 'bg-[#D9534F] animate-pulse' : 'btn-primary'} flex items-center justify-center shadow-lg shrink-0"><i data-lucide="mic" class="w-7 h-7"></i></button><form onsubmit="event.preventDefault(); const inp = document.getElementById('ai-input'); sendAiPrompt(inp.value); inp.value='';" class="flex-1 flex gap-2"><input id="ai-input" placeholder="Nói hoặc gõ câu hỏi..." class="flex-1 px-4 py-3.5 rounded-2xl bg-white border border-slate-200 text-base" /><button type="submit" class="px-5 py-3.5 rounded-2xl btn-secondary font-bold">Gửi</button></form></div>
           </div>
         `;
       } else if (state.parentScreen === 'family') {
@@ -706,18 +691,8 @@
           <div class="space-y-4">
             <div class="flex items-center gap-2"><button onclick="setParentScreen('home')" class="p-2 rounded-xl bg-white border border-slate-200"><i data-lucide="arrow-left" class="w-5 h-5"></i></button><h2 class="text-2xl font-extrabold text-[#0F4C5C]">Gia đình</h2></div>
             <div class="card-soft rounded-3xl p-5 space-y-3">
-              <h3 class="font-extrabold text-lg text-[#0F4C5C]">Danh bạ gia đình (đồng bộ từ Admin)</h3>
-              <div class="space-y-2.5">
-                ${contacts.map(c => `
-                  <div class="flex items-center justify-between p-3 rounded-2xl bg-[#F2F8F5]">
-                    <div class="flex items-center gap-3"><span class="text-3xl">${c.avatar}</span><div><div class="font-bold text-base text-[#0F4C5C]">${c.fullName}</div><div class="text-xs text-slate-500">${c.relation} • ${c.age} tuổi • ${c.phone}</div></div></div>
-                    <div class="flex gap-2">
-                      <button onclick="startCallById(${c.id}, 'audio')" class="p-2.5 rounded-xl bg-[#2E8B6E] text-white"><i data-lucide="phone" class="w-4 h-4"></i></button>
-                      <button onclick="startCallById(${c.id}, 'video')" class="p-2.5 rounded-xl bg-[#5B9BD5] text-white"><i data-lucide="video" class="w-4 h-4"></i></button>
-                    </div>
-                  </div>
-                `).join('')}
-              </div>
+              <h3 class="font-extrabold text-lg text-[#0F4C5C]">Danh bạ gia đình</h3>
+              <div class="space-y-2.5">${contacts.map(c => `<div class="flex items-center justify-between p-3 rounded-2xl bg-[#F2F8F5]"><div class="flex items-center gap-3"><span class="text-3xl">${c.avatar}</span><div><div class="font-bold text-base">${c.fullName}</div><div class="text-xs text-slate-500">${c.relation} • ${c.age} tuổi • ${c.phone}</div></div></div><div class="flex gap-2"><button onclick="startCallById(${c.id}, 'audio')" class="p-2.5 rounded-xl bg-[#2E8B6E] text-white"><i data-lucide="phone" class="w-4 h-4"></i></button><button onclick="startCallById(${c.id}, 'video')" class="p-2.5 rounded-xl bg-[#5B9BD5] text-white"><i data-lucide="video" class="w-4 h-4"></i></button></div></div>`).join('')}</div>
             </div>
           </div>
         `;
@@ -726,15 +701,7 @@
         screenHtml = `
           <div class="space-y-4">
             <div class="flex items-center gap-2"><button onclick="setParentScreen('home')" class="p-2 rounded-xl bg-white border border-slate-200"><i data-lucide="arrow-left" class="w-5 h-5"></i></button><h2 class="text-2xl font-extrabold text-[#0F4C5C]">Giải trí</h2></div>
-            <div class="card-soft rounded-3xl p-6 text-center space-y-4">
-              <div class="w-24 h-24 rounded-full bg-[#E6F3EE] text-[#2E8B6E] mx-auto flex items-center justify-center text-4xl">${state.music.playing ? '🎵' : '📻'}</div>
-              <div><h3 class="text-xl font-extrabold text-[#0F4C5C]">${track.title}</h3><p class="text-sm text-slate-500">${track.artist}</p></div>
-              <div class="flex items-center justify-center gap-5">
-                <button onclick="changeTrack(-1)" class="p-3 rounded-full bg-slate-100"><i data-lucide="skip-back" class="w-6 h-6"></i></button>
-                <button onclick="toggleMusic()" class="w-16 h-16 rounded-full btn-primary flex items-center justify-center shadow-lg"><i data-lucide="${state.music.playing ? 'pause' : 'play'}" class="w-7 h-7"></i></button>
-                <button onclick="changeTrack(1)" class="p-3 rounded-full bg-slate-100"><i data-lucide="skip-forward" class="w-6 h-6"></i></button>
-              </div>
-            </div>
+            <div class="card-soft rounded-3xl p-6 text-center space-y-4"><div class="w-24 h-24 rounded-full bg-[#E6F3EE] mx-auto flex items-center justify-center text-4xl">${state.music.playing ? '🎵' : '📻'}</div><h3 class="text-xl font-extrabold">${track.title}</h3><div class="flex items-center justify-center gap-5"><button onclick="changeTrack(-1)" class="p-3 rounded-full bg-slate-100"><i data-lucide="skip-back" class="w-6 h-6"></i></button><button onclick="toggleMusic()" class="w-16 h-16 rounded-full btn-primary flex items-center justify-center"><i data-lucide="${state.music.playing ? 'pause' : 'play'}" class="w-7 h-7"></i></button><button onclick="changeTrack(1)" class="p-3 rounded-full bg-slate-100"><i data-lucide="skip-forward" class="w-6 h-6"></i></button></div></div>
           </div>
         `;
       } else if (state.parentScreen === 'sos') {
@@ -745,7 +712,7 @@
             <div class="space-y-3 max-w-md mx-auto">
               <button onclick="triggerSOS('Gọi 115')" class="w-full py-4 rounded-3xl btn-sos font-extrabold text-xl">🚑 Gọi 115 (Cấp cứu y tế)</button>
               <button onclick="triggerSOS('Gọi 113')" class="w-full py-4 rounded-3xl btn-sos font-extrabold text-xl">🛡️ Gọi 113 (Công an)</button>
-              <button onclick="triggerSOS('Gửi vị trí GPS')" class="w-full py-4 rounded-3xl bg-[#EBF3FB] text-[#0F4C5C] font-bold text-lg">📍 Gửi vị trí hiện tại cho người thân</button>
+              <button onclick="triggerSOS('Gửi vị trí GPS')" class="w-full py-4 rounded-3xl bg-[#EBF3FB] text-[#0F4C5C] font-bold text-lg">📍 Gửi vị trí hiện tại</button>
             </div>
           </div>
         `;
@@ -769,86 +736,46 @@
       const isAdmin = state.role === 'admin';
       const pendingSos = state.sosAlerts.filter(a => !a.resolved);
       const todayTasks = state.tasks.filter(t => t.scope === 'today');
-      const doneMeds = todayTasks.filter(t => t.type === 'med' && t.done).length;
-      const totalMeds = todayTasks.filter(t => t.type === 'med').length;
-
       return `
         <div class="max-w-5xl mx-auto w-full flex-1 px-4 py-6 space-y-5">
           ${pendingSos.length ? `
             <div class="rounded-3xl bg-[#D9534F] text-white p-5 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div>
-                <div class="font-extrabold text-lg">🚨 CẢNH BÁO SOS TỪ MÁY BA MẸ!</div>
-                <div class="text-sm opacity-95">${pendingSos[0].source} lúc ${pendingSos[0].time} • ${pendingSos[0].location}</div>
-              </div>
-              <div class="flex gap-2">
-                <button onclick="startCall('Ba Mẹ', 'video')" class="px-4 py-2.5 rounded-2xl bg-white text-[#D9534F] font-extrabold text-sm">Gọi Video ngay</button>
-                <button onclick="resolveSosAlert(${pendingSos[0].id})" class="px-4 py-2.5 rounded-2xl bg-black/20 text-white font-bold text-sm">Đã xử lý</button>
-              </div>
+              <div><div class="font-extrabold text-lg">🚨 CẢNH BÁO SOS TỪ MÁY BA MẸ!</div><div class="text-sm opacity-95">${pendingSos[0].source} • ${pendingSos[0].location}</div></div>
+              <div class="flex gap-2"><button onclick="resolveSosAlert(${pendingSos[0].id})" class="px-4 py-2.5 rounded-2xl bg-white text-[#D9534F] font-extrabold text-sm">Đã xử lý</button></div>
             </div>
           ` : ''}
 
           <div class="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 class="text-2xl font-extrabold text-[#0F4C5C]">${isAdmin ? 'Bảng quản trị Admin' : 'Bảng điều khiển Con cái'}</h2>
-              <p class="text-sm text-slate-500">${isAdmin ? 'Toàn quyền quản lý thành viên, thông tin SĐT/Tuổi, lịch thuốc & cảnh báo SOS' : 'Theo dõi sức khỏe và lịch trình Ba Mẹ'}</p>
-            </div>
+            <div><h2 class="text-2xl font-extrabold text-[#0F4C5C]">${isAdmin ? 'Bảng quản trị Admin' : 'Bảng điều khiển Con cái'}</h2><p class="text-sm text-slate-500">Đồng bộ trực tiếp với CSDL Cloudflare D1</p></div>
             <div class="flex flex-wrap gap-2">
               ${isAdmin ? `<button onclick="openMemberModal()" class="px-4 py-2.5 rounded-2xl bg-[#0F4C5C] text-white font-bold text-sm flex items-center gap-1.5"><i data-lucide="user-plus" class="w-4 h-4"></i> Thêm thành viên</button>` : ''}
               <button onclick="openAddTaskModal()" class="px-4 py-2.5 rounded-2xl btn-primary font-bold text-sm flex items-center gap-1.5"><i data-lucide="plus-circle" class="w-4 h-4"></i> Đặt lịch thuốc</button>
-              <button onclick="startCall('Ba Mẹ', 'video')" class="px-4 py-2.5 rounded-2xl btn-secondary font-bold text-sm flex items-center gap-1.5"><i data-lucide="video" class="w-4 h-4"></i> Gọi Video</button>
             </div>
           </div>
 
           <div class="inline-flex bg-white p-1.5 rounded-2xl border border-slate-200 gap-1">
-            <button onclick="state.childTab='overview'; render()" class="px-4 py-2 rounded-xl text-sm font-bold ${state.childTab==='overview' ? 'bg-[#2E8B6E] text-white' : 'text-slate-600'}">Tổng quan sức khỏe</button>
-            <button onclick="state.childTab='members'; render()" class="px-4 py-2 rounded-xl text-sm font-bold ${state.childTab==='members' ? 'bg-[#0F4C5C] text-white' : 'text-slate-600'}">Thành viên gia đình (${state.members.length})</button>
+            <button onclick="state.childTab='overview'; render()" class="px-4 py-2 rounded-xl text-sm font-bold ${state.childTab==='overview' ? 'bg-[#2E8B6E] text-white' : 'text-slate-600'}">Tổng quan</button>
+            <button onclick="state.childTab='members'; render()" class="px-4 py-2 rounded-xl text-sm font-bold ${state.childTab==='members' ? 'bg-[#0F4C5C] text-white' : 'text-slate-600'}">Thành viên (${state.members.length})</button>
           </div>
 
           ${state.childTab === 'members' ? `
             <div class="card-soft rounded-3xl p-5 space-y-4">
-              <div class="flex items-center justify-between">
-                <h3 class="font-extrabold text-lg text-[#0F4C5C]">Danh sách thành viên (${state.members.length})</h3>
-                ${isAdmin ? `<button onclick="openMemberModal()" class="text-sm font-bold text-[#2E8B6E]">+ Thêm mới</button>` : `<span class="text-xs text-slate-400">Chỉ Admin mới được chỉnh sửa</span>`}
-              </div>
               <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                 ${state.members.map(m => `
                   <div class="p-4 rounded-2xl bg-[#F2F8F5] border border-teal-900/10 flex flex-col justify-between gap-3">
                     <div class="flex items-start justify-between gap-3">
-                      <div class="flex items-center gap-3">
-                        <span class="text-3xl">${m.avatar}</span>
-                        <div>
-                          <div class="font-extrabold text-base text-[#0F4C5C]">${m.fullName}</div>
-                          <div class="text-xs font-semibold text-[#2E8B6E]">${m.relation} • ${m.age} tuổi</div>
-                          <div class="text-xs text-slate-600 mt-1">📞 ${m.phone || 'Chưa có SĐT'} • 👤 ${m.username}</div>
-                        </div>
-                      </div>
+                      <div class="flex items-center gap-3"><span class="text-3xl">${m.avatar}</span><div><div class="font-extrabold text-base text-[#0F4C5C]">${m.fullName}</div><div class="text-xs font-semibold text-[#2E8B6E]">${m.relation} • ${m.age} tuổi</div><div class="text-xs text-slate-600 mt-1">📞 ${m.phone || 'Chưa có SĐT'} • 👤 ${m.username}</div></div></div>
                       <span class="px-2.5 py-1 rounded-full text-[11px] font-bold uppercase ${m.role === 'admin' ? 'bg-[#0F4C5C] text-white' : m.role === 'parent' ? 'bg-[#2E8B6E] text-white' : 'bg-[#5B9BD5] text-white'}">${m.role}</span>
                     </div>
-                    ${isAdmin ? `
-                      <div class="flex items-center justify-end gap-2 pt-2 border-t border-teal-900/10">
-                        <button onclick="openMemberModal(${m.id})" class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-[#0F4C5C] hover:bg-slate-50">✏️ Sửa thông tin</button>
-                        ${m.username !== 'hbt_box@icloud.com' ? `<button onclick="deleteMember(${m.id})" class="px-3 py-1.5 rounded-xl bg-rose-50 text-[#D9534F] text-xs font-bold hover:bg-rose-100">🗑️ Xóa</button>` : ''}
-                      </div>
-                    ` : ''}
+                    ${isAdmin ? `<div class="flex items-center justify-end gap-2 pt-2 border-t border-teal-900/10"><button onclick="openMemberModal(${m.id})" class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-[#0F4C5C]">✏️ Sửa</button>${m.username !== 'hbt_box@icloud.com' ? `<button onclick="deleteMember(${m.id})" class="px-3 py-1.5 rounded-xl bg-rose-50 text-[#D9534F] text-xs font-bold">🗑️ Xóa</button>` : ''}</div>` : ''}
                   </div>
                 `).join('')}
               </div>
             </div>
           ` : `
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div class="card-soft rounded-3xl p-5"><div class="text-xs font-bold uppercase text-slate-400">Huyết áp Ba</div><div class="text-2xl font-extrabold text-[#0F4C5C] mt-1">${state.health.bpSys}/${state.health.bpDia} mmHg</div><div class="text-xs font-semibold text-[#2E8B6E] mt-1">✓ ${state.health.bpStatus}</div></div>
-              <div class="card-soft rounded-3xl p-5"><div class="text-xs font-bold uppercase text-slate-400">Uống thuốc hôm nay</div><div class="text-2xl font-extrabold text-[#0F4C5C] mt-1">${doneMeds}/${totalMeds} cữ</div></div>
-              <div class="card-soft rounded-3xl p-5"><div class="text-xs font-bold uppercase text-slate-400">Vận động</div><div class="text-2xl font-extrabold text-[#0F4C5C] mt-1">${state.health.steps.toLocaleString('vi-VN')} bước</div></div>
-              <div class="card-soft rounded-3xl p-5"><div class="text-xs font-bold uppercase text-slate-400">Vị trí GPS</div><div class="text-base font-extrabold text-[#0F4C5C] mt-1">${state.lastGps.address}</div></div>
-            </div>
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              <div class="card-soft rounded-3xl p-5 space-y-3"><h3 class="font-extrabold text-lg text-[#0F4C5C]">Chỉ số Đường huyết 7 ngày</h3><div class="relative h-64"><canvas id="child-health-chart"></canvas></div></div>
-              <div class="card-soft rounded-3xl p-5 space-y-3">
-                <h3 class="font-extrabold text-lg text-[#0F4C5C]">Lịch trình của Ba Mẹ hôm nay</h3>
-                <div class="space-y-2.5 max-h-64 overflow-y-auto">
-                  ${todayTasks.map(t => `<div class="flex items-center justify-between p-3 rounded-2xl bg-[#F2F8F5]"><div><div class="font-bold text-sm text-[#0F4C5C]">${t.time} — ${t.title}</div><div class="text-xs text-slate-500">${t.note}</div></div><span class="px-3 py-1 rounded-full text-xs font-bold ${t.done ? 'bg-[#2E8B6E] text-white' : 'bg-amber-100 text-amber-800'}">${t.done ? 'Đã xong ✓' : 'Chờ thực hiện'}</span></div>`).join('')}
-                </div>
-              </div>
+              <div class="card-soft rounded-3xl p-5 space-y-3"><h3 class="font-extrabold text-lg text-[#0F4C5C]">Đường huyết 7 ngày</h3><div class="relative h-64"><canvas id="child-health-chart"></canvas></div></div>
+              <div class="card-soft rounded-3xl p-5 space-y-3"><h3 class="font-extrabold text-lg text-[#0F4C5C]">Lịch trình hôm nay</h3><div class="space-y-2.5">${todayTasks.map(t => `<div class="flex items-center justify-between p-3 rounded-2xl bg-[#F2F8F5]"><div><div class="font-bold text-sm">${t.time} — ${t.title}</div><div class="text-xs text-slate-500">${t.note}</div></div><span class="px-3 py-1 rounded-full text-xs font-bold ${t.done ? 'bg-[#2E8B6E] text-white' : 'bg-amber-100 text-amber-800'}">${t.done ? 'Đã xong ✓' : 'Chờ'}</span></div>`).join('')}</div></div>
             </div>
           `}
         </div>
@@ -859,15 +786,7 @@
       if (!state.activeCall) return '';
       const m = String(Math.floor(state.activeCall.seconds / 60)).padStart(2, '0');
       const s = String(state.activeCall.seconds % 60).padStart(2, '0');
-      return `
-        <div class="fixed inset-0 z-50 bg-[#0F4C5C] text-white flex flex-col items-center justify-between p-8">
-          <div class="text-center space-y-2 mt-8"><span class="px-3 py-1 rounded-full bg-white/15 text-xs font-bold uppercase">Cuộc gọi 1 chạm</span><h2 class="text-3xl font-extrabold mt-2">${state.activeCall.name}</h2><p id="call-timer-text" class="text-xl font-mono text-emerald-300">${m}:${s}</p></div>
-          <div class="w-44 h-44 rounded-full bg-white/10 border-4 border-emerald-400/50 flex items-center justify-center text-7xl">👨‍👩‍👧‍👦</div>
-          <div class="flex items-center gap-6 mb-6">
-            <button onclick="endCall()" class="w-20 h-20 rounded-full bg-[#D9534F] flex items-center justify-center shadow-xl"><i data-lucide="phone-off" class="w-8 h-8"></i></button>
-          </div>
-        </div>
-      `;
+      return `<div class="fixed inset-0 z-50 bg-[#0F4C5C] text-white flex flex-col items-center justify-between p-8"><div class="text-center space-y-2 mt-8"><h2 class="text-3xl font-extrabold">${state.activeCall.name}</h2><p id="call-timer-text" class="text-xl font-mono text-emerald-300">${m}:${s}</p></div><div class="w-44 h-44 rounded-full bg-white/10 flex items-center justify-center text-7xl">👨‍👩‍👧‍👦</div><button onclick="endCall()" class="w-20 h-20 rounded-full bg-[#D9534F] flex items-center justify-center shadow-xl mb-6"><i data-lucide="phone-off" class="w-8 h-8"></i></button></div>`;
     }
 
     function render() {
