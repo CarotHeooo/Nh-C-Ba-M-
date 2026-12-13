@@ -20,11 +20,12 @@ workflows:
       - name: Build unsigned iOS app
         script: |
           cd flutter_app
-          flutter build ios --release --no-codesign
+          flutter build ios --release --no-codesign --config-only
+          xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -configuration Release -sdk iphoneos -derivedDataPath build/ios_xcode CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO
       - name: Package unsigned IPA
         script: |
           mkdir -p build/ios/ipa/Payload
-          cp -r flutter_app/build/ios/iphoneos/Runner.app build/ios/ipa/Payload/
+          cp -r flutter_app/build/ios_xcode/Build/Products/Release-iphoneos/Runner.app build/ios/ipa/Payload/
           cd build/ios/ipa
           zip -r NhaCoBaMe-unsigned.ipa Payload
     artifacts:
